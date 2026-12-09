@@ -341,7 +341,13 @@ document.getElementById('registerForm').addEventListener('submit', async (e) => 
     const result = await response.json().catch(() => ({}));
     if (!response.ok || !result.success) throw new Error(result.error || 'Registration failed.');
 
-    const student = result.student;
+    let student = result.student;
+// تحديث البيانات لجلب الكود الحقيقي إذا لم يأتِ من الـ Edge Function
+if (!student.student_code) {
+  const checkRes = await fetch(`${SUPABASE_URL}/rest/v1/student_registrations?id=eq.${student.id}&select=*`, { headers });
+  const checkData = await checkRes.json();
+  if (checkData && checkData[0]) student = checkData[0];
+}
     
     // Save to browser
     localStorage.setItem('anjal_student_profile_v1', JSON.stringify({ 

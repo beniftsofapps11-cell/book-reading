@@ -144,7 +144,7 @@
   }
   .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 
-  /* Registration & Login */
+  /* Registration */
   .registration-wrap { max-width: 500px; margin: 40px auto; padding: 0 20px 40px; width: 100%; }
   .registration-card { background: #fff; padding: 32px; border-radius: 20px; box-shadow: var(--card-shadow); border-top: 6px solid var(--primary); }
   .registration-card h2 { color: var(--primary-dark); text-align: center; margin-bottom: 8px; }
@@ -158,25 +158,21 @@
   .registration-status { display:none; margin-top:16px; padding:12px; border-radius:10px; line-height:1.6; text-align:center; font-weight:bold; }
   .registration-status.success { display:block; background:#edf8e8; color:#285b22; }
   .registration-status.error { display:block; background:#fff0ef; color:#9b2c2c; }
-  
-  .toggle-auth { text-align: center; margin-top: 20px; font-size: 0.95em; color: #555; }
-  .toggle-auth a { color: var(--primary-dark); font-weight: bold; cursor: pointer; text-decoration: underline; }
-  .big-code { font-size: 3em; font-weight: 900; color: var(--primary-dark); text-align: center; display: block; margin: 15px 0; letter-spacing: 3px; }
 </style>
 </head>
 <body>
 
-<!-- Auth View -->
+<!-- Auth/Register View -->
 <div id="view-auth" class="view active">
   <header class="hero">
     <div class="logo-box"><img src="logo.png" alt="Logo" onerror="this.style.display='none'"></div>
     <h1>English Reading Library</h1>
-    <p class="tagline">Student Portal</p>
+    <p class="tagline">Student Registration</p>
   </header>
   <main class="registration-wrap">
     <form class="registration-card" id="registerForm">
-      <h2>Create New Account</h2>
-      <p class="intro">Enter your details once. You will receive a unique code to log in next time.</p>
+      <h2>Create Account</h2>
+      <p class="intro">Enter your details to open the reading library.</p>
       
       <label for="studentName">Student full name</label>
       <input id="studentName" type="text" required placeholder="Enter your full name">
@@ -199,27 +195,8 @@
       <label for="studentSchool">School name</label>
       <input id="studentSchool" type="text" required placeholder="Enter your school name">
       
-      <button class="register-submit" id="btnRegister" type="submit">Register & Get My Code</button>
+      <button class="register-submit" id="btnRegister" type="submit">Register and open the library</button>
       <div id="registerStatus" class="registration-status"></div>
-      
-      <div class="toggle-auth">
-        Already have a code? <a onclick="toggleAuth('login')">Log in here</a>
-      </div>
-    </form>
-
-    <form class="registration-card" id="loginForm" style="display:none;">
-      <h2>Welcome Back!</h2>
-      <p class="intro">Enter the secret code you received during registration.</p>
-      
-      <label for="loginCode">Your Secret Code</label>
-      <input id="loginCode" type="number" required placeholder="e.g. 2" style="text-align:center; font-size:1.5em; font-weight:bold; letter-spacing:2px;">
-      
-      <button class="register-submit" id="btnLogin" type="submit" style="background:#1769d2;">Log In</button>
-      <div id="loginStatus" class="registration-status"></div>
-      
-      <div class="toggle-auth">
-        Don't have a code? <a onclick="toggleAuth('register')">Register here</a>
-      </div>
     </form>
   </main>
 </div>
@@ -229,7 +206,7 @@
   <header class="hero">
     <div class="logo-box"><img src="logo.png" alt="Logo" onerror="this.style.display='none'"></div>
     <h1>English Reading Library</h1>
-    <p class="tagline" id="welcomeMsg">Welcome!</p>
+    <p class="tagline" id="welcomeMsg">30 unabridged English classics</p>
     <div class="top-actions">
       <button onclick="logout()" style="background:#e74c3c; color:white;">🚪 Logout</button>
       <button onclick="showView('contest')">🏆 Summary Contest</button>
@@ -307,13 +284,6 @@ const headers = {
 };
 
 /* ======== AUTHENTICATION LOGIC ======== */
-function toggleAuth(type) {
-  document.getElementById('registerStatus').className = 'registration-status';
-  document.getElementById('loginStatus').className = 'registration-status';
-  document.getElementById('registerForm').style.display = type === 'login' ? 'none' : 'block';
-  document.getElementById('loginForm').style.display = type === 'login' ? 'block' : 'none';
-}
-
 document.getElementById('registerForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   const btn = document.getElementById('btnRegister');
@@ -331,7 +301,7 @@ document.getElementById('registerForm').addEventListener('submit', async (e) => 
     return;
   }
 
-  btn.disabled = true; btn.textContent = 'Creating account...';
+  btn.disabled = true; btn.textContent = 'Submitting...';
   status.className = 'registration-status'; status.textContent = '';
 
   try {
@@ -341,78 +311,43 @@ document.getElementById('registerForm').addEventListener('submit', async (e) => 
     const result = await response.json().catch(() => ({}));
     if (!response.ok || !result.success) throw new Error(result.error || 'Registration failed.');
 
-    let student = result.student;
-// تحديث البيانات لجلب الكود الحقيقي إذا لم يأتِ من الـ Edge Function
-if (!student.student_code) {
-  const checkRes = await fetch(`${SUPABASE_URL}/rest/v1/student_registrations?id=eq.${student.id}&select=*`, { headers });
-  const checkData = await checkRes.json();
-  if (checkData && checkData[0]) student = checkData[0];
-}
-    
-    // Save to browser
+    // نحفظ البيانات الأساسية فقط بدون أكواد
+    localStorage.setItem('anjal_student_registered_v1', 'yes');
     localStorage.setItem('anjal_student_profile_v1', JSON.stringify({ 
-      full_name: student.full_name, grade: student.grade, school: student.school, 
-      student_id: student.id, student_code: student.student_code 
+      full_name: payload.full_name,
+      grade: payload.grade,
+      school: payload.school,
+      student_id: result.student.id 
     }));
     
     status.className = 'registration-status success';
-    status.innerHTML = `Account created! Your secret code is: <span class="big-code">${student.student_code}</span><br><small>Write this down. You will need it to log in next time.</small>`;
-    btn.textContent = 'Success!';
-    
-    setTimeout(() => { enterLibrary(); }, 4000);
+    status.textContent = 'Registration successful!';
+    setTimeout(() => { enterLibrary(); }, 1000);
 
   } catch (error) {
     status.className = 'registration-status error';
     status.textContent = error.message || 'Connection error.';
-    btn.disabled = false; btn.textContent = 'Register & Get My Code';
-  }
-});
-
-document.getElementById('loginForm').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const btn = document.getElementById('btnLogin');
-  const status = document.getElementById('loginStatus');
-  const code = document.getElementById('loginCode').value.trim();
-
-  btn.disabled = true; btn.textContent = 'Checking...';
-  status.className = 'registration-status';
-
-  try {
-    // Fetch from student_registrations
-    const res = await fetch(`${SUPABASE_URL}/rest/v1/student_registrations?student_code=eq.${code}&select=*`, { headers });
-    const data = await res.json();
-
-    if (!data || data.length === 0) throw new Error('Invalid code. Please check and try again.');
-    
-    const student = data[0];
-    localStorage.setItem('anjal_student_profile_v1', JSON.stringify({ 
-      full_name: student.full_name, grade: student.grade, school: student.school, 
-      student_id: student.id, student_code: student.student_code 
-    }));
-    enterLibrary();
-
-  } catch (error) {
-    status.className = 'registration-status error';
-    status.textContent = error.message;
-    btn.disabled = false; btn.textContent = 'Log In';
+    btn.disabled = false; btn.textContent = 'Register and open the library';
   }
 });
 
 function logout() {
+  localStorage.removeItem('anjal_student_registered_v1');
   localStorage.removeItem('anjal_student_profile_v1');
   location.reload();
 }
 
 function checkAuth() {
-  const profile = localStorage.getItem('anjal_student_profile_v1');
-  if (profile) enterLibrary();
+  if (localStorage.getItem('anjal_student_registered_v1') === 'yes') enterLibrary();
   else showView('auth');
 }
 
 function enterLibrary() {
-  const profile = JSON.parse(localStorage.getItem('anjal_student_profile_v1'));
-  document.getElementById('welcomeMsg').textContent = `Welcome, ${profile.full_name} (Code: ${profile.student_code})`;
   showView('home');
+  const profile = JSON.parse(localStorage.getItem('anjal_student_profile_v1') || '{}');
+  if (profile.full_name) {
+    document.getElementById('welcomeMsg').textContent = `Welcome, ${profile.full_name}`;
+  }
 }
 
 document.addEventListener('DOMContentLoaded', checkAuth);
@@ -689,16 +624,16 @@ async function renderTeacherPanel() {
     data.forEach(row => { pointsMap[row.student_id] = (pointsMap[row.student_id] || 0) + row.points; });
 
     // Fetch student names to map them
-    const studentsRes = await fetch(`${SUPABASE_URL}/rest/v1/student_registrations?select=id, full_name, grade, student_code`, { headers });
+    const studentsRes = await fetch(`${SUPABASE_URL}/rest/v1/student_registrations?select=id, full_name, grade`, { headers });
     const studentsData = await studentsRes.json();
     const studentsMap = {};
     studentsData.forEach(s => { studentsMap[s.id] = s; });
 
     pointsBody.innerHTML = Object.keys(pointsMap).map(id => {
-      const student = studentsMap[id] || { full_name: 'Unknown', grade: '-', student_code: '-' };
+      const student = studentsMap[id] || { full_name: 'Unknown', grade: '-' };
       return `
         <tr>
-          <td><span class="badge" style="background:#e67e22; font-size:1em;">${student.student_code || '-'}</span></td>
+          <td><span class="badge" style="background:#e67e22; font-size:1em;">-</span></td>
           <td><strong>${student.full_name}</strong></td>
           <td>${student.grade}</td>
           <td><strong style="color:var(--primary-dark); font-size:1.2em;">${pointsMap[id]}</strong></td>

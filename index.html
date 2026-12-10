@@ -277,22 +277,31 @@ const SUPABASE_URL = 'https://cyknqsarjoxnnnccinzw.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_QEFX1EyGwvl5nKI60nFWHg_4bMeAMT5';
 const REGISTRATION_FUNCTION_URL = SUPABASE_URL + '/functions/v1/register-student';
 
-const headers = {
+// الهيدرز الأساسية لكل الطلبات
+const baseHeaders = {
   'Content-Type': 'application/json',
   'apikey': SUPABASE_ANON_KEY,
   'Authorization': 'Bearer ' + SUPABASE_ANON_KEY
 };
+
+// هيدرز POST إلى REST (لإرجاع الصف المُنشأ)
+const insertHeaders = { ...baseHeaders, 'Prefer': 'return=representation' };
+
+// هيدرز GET
+const getHeaders = { ...baseHeaders };
 
 /* ======== AUTHENTICATION LOGIC ======== */
 document.getElementById('registerForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   const btn = document.getElementById('btnRegister');
   const status = document.getElementById('registerStatus');
-  
+
+  // ✅ إضافة auth_user_id = 9 هنا (بدون لمس HTML)
   const payload = {
     full_name: document.getElementById('studentName').value.trim(),
     grade: document.getElementById('studentGrade').value,
-    school: document.getElementById('studentSchool').value.trim()
+    school: document.getElementById('studentSchool').value.trim(),
+    auth_user_id: 9
   };
 
   if (!payload.full_name || !payload.grade || !payload.school) {
@@ -306,25 +315,34 @@ document.getElementById('registerForm').addEventListener('submit', async (e) => 
 
   try {
     const response = await fetch(REGISTRATION_FUNCTION_URL, {
-      method: 'POST', headers, body: JSON.stringify(payload)
+      method: 'POST',
+      headers: baseHeaders,
+      body: JSON.stringify(payload)
     });
-    const result = await response.json().catch(() => ({}));
-    if (!response.ok || !result.success) throw new Error(result.error || 'Registration failed.');
 
-    // نحفظ البيانات الأساسية فقط بدون أكواد
+    const raw = await response.text();
+    let result = {};
+    try { result = raw ? JSON.parse(raw) : {}; } catch (_) { result = { error: raw }; }
+
+    if (!response.ok || !result.success) {
+      throw new Error(result.error || `Registration failed (HTTP ${response.status}).`);
+    }
+
     localStorage.setItem('anjal_student_registered_v1', 'yes');
-    localStorage.setItem('anjal_student_profile_v1', JSON.stringify({ 
+    localStorage.setItem('anjal_student_profile_v1', JSON.stringify({
       full_name: payload.full_name,
       grade: payload.grade,
       school: payload.school,
-      student_id: result.student.id 
+      student_id: result.student?.id ?? null,
+      auth_user_id: 9
     }));
-    
+
     status.className = 'registration-status success';
     status.textContent = 'Registration successful!';
-    setTimeout(() => { enterLibrary(); }, 1000);
+    setTimeout(() => { enterLibrary(); }, 800);
 
   } catch (error) {
+    console.error('Registration error:', error);
     status.className = 'registration-status error';
     status.textContent = error.message || 'Connection error.';
     btn.disabled = false; btn.textContent = 'Register and open the library';
@@ -357,7 +375,7 @@ function showView(name) {
   document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
   document.getElementById('view-' + name).classList.add('active');
   window.scrollTo(0, 0);
-  
+
   if (name !== 'reader') stopReadingSession();
   if (name === 'home') renderLibrary();
   if (name === 'contest') renderContest();
@@ -464,7 +482,7 @@ function openReader(id) {
 function renderBookPage() {
   const readerEl = document.getElementById('readerContent');
   const config = LEVEL_CONFIG[currentStory.level];
-  
+
   readerEl.innerHTML = `
     <div class="reader-header">
       <button class="back-btn" onclick="showView('home')">← Back to Library</button>
@@ -487,28 +505,41 @@ function renderBookPage() {
 }
 
 function startReadingSession() {
+  const profile = JSON.parse(localStorage.getItem('anjal_student_profile_v1') || '{}');
+  if (!profile.student_id) {
+    console.warn('No student_id – skipping DB session.');
+    return;
+  }
+
   const config = LEVEL_CONFIG[currentStory.level];
   requiredSeconds = config.minutes * 60;
   elapsedSeconds = 0;
   clearInterval(timerInterval);
   updateTimerUI(requiredSeconds);
-  
+
+  // إنشاء جلسة قراءة جديدة
+  fetch(`${SUPABASE_URL}/rest/v1/reading_sessions`, {
+    method: 'POST',
+    headers: insertHeaders,
+    body: JSON.stringify({
+      student_id: profile.student_id,
+      book_id: currentStory.id,
+      started_at: new Date().toISOString(),
+      duration_seconds: 0
+    })
+  })
+  .then(res => res.json())
+  .then(data => {
+    if (Array.isArray(data) && data[0]?.id) currentSessionId = data[0].id;
+  })
+  .catch(e => console.warn('DB Error (session):', e));
+
   timerInterval = setInterval(() => {
     elapsedSeconds++;
     const remaining = Math.max(0, requiredSeconds - elapsedSeconds);
     updateTimerUI(remaining);
     if (remaining === 0) completeReadingSession();
   }, 1000);
-
-  const profile = JSON.parse(localStorage.getItem('anjal_student_profile_v1') || '{}');
-  if (profile.student_id) {
-    fetch(`${SUPABASE_URL}/rest/v1/reading_sessions`, {
-      method: 'POST', headers,
-      body: JSON.stringify({ student_id: profile.student_id, book_id: currentStory.id, started_at: new Date().toISOString(), duration_seconds: 0 })
-    }).then(res => res.json()).then(data => {
-      if (data && data[0]) currentSessionId = data[0].id;
-    }).catch(e => console.warn('DB Error:', e));
-  }
 }
 
 function updateTimerUI(remainingSecs) {
@@ -530,17 +561,26 @@ function completeReadingSession() {
   if (profile.student_id) {
     if (currentSessionId) {
       fetch(`${SUPABASE_URL}/rest/v1/reading_sessions?id=eq.${currentSessionId}`, {
-        method: 'PATCH', headers,
+        method: 'PATCH',
+        headers: baseHeaders,
         body: JSON.stringify({ completed_at: new Date().toISOString(), duration_seconds: elapsedSeconds })
       }).catch(e => console.warn(e));
     }
     fetch(`${SUPABASE_URL}/rest/v1/reading_completions`, {
-      method: 'POST', headers,
-      body: JSON.stringify({ student_id: profile.student_id, book_id: currentStory.id, session_id: currentSessionId, points: config.points, completed_at: new Date().toISOString() })
+      method: 'POST',
+      headers: insertHeaders,
+      body: JSON.stringify({
+        student_id: profile.student_id,
+        book_id: currentStory.id,
+        session_id: currentSessionId,
+        points: config.points,
+        completed_at: new Date().toISOString()
+      })
     }).catch(e => console.warn(e));
   }
 
   elapsedSeconds = 0;
+  currentSessionId = null;
   updateTimerUI(requiredSeconds);
   startReadingSession();
 }
@@ -549,7 +589,9 @@ function stopReadingSession() {
   if (timerInterval) { clearInterval(timerInterval); timerInterval = null; }
   if (currentSessionId && elapsedSeconds > 0) {
     fetch(`${SUPABASE_URL}/rest/v1/reading_sessions?id=eq.${currentSessionId}`, {
-      method: 'PATCH', headers, body: JSON.stringify({ duration_seconds: elapsedSeconds })
+      method: 'PATCH',
+      headers: baseHeaders,
+      body: JSON.stringify({ duration_seconds: elapsedSeconds })
     }).catch(() => {});
   }
   currentSessionId = null;
@@ -612,10 +654,15 @@ async function renderTeacherPanel() {
   const pointsBody = document.getElementById('pointsTableBody');
   pointsBody.innerHTML = '<tr><td colspan="4">Loading...</td></tr>';
   try {
-    const res = await fetch(`${SUPABASE_URL}/rest/v1/reading_completions?select=student_id, points`, { headers });
-    const data = await res.json();
-    
-    if (!data || data.length === 0) {
+    const [compRes, stuRes] = await Promise.all([
+      fetch(`${SUPABASE_URL}/rest/v1/reading_completions?select=student_id,points`, { headers: getHeaders }),
+      fetch(`${SUPABASE_URL}/rest/v1/student_registrations?select=id,full_name,grade`, { headers: getHeaders })
+    ]);
+
+    const data = await compRes.json();
+    const studentsData = await stuRes.json();
+
+    if (!Array.isArray(data) || data.length === 0) {
       pointsBody.innerHTML = '<tr><td colspan="4">No points earned yet.</td></tr>';
       return;
     }
@@ -623,11 +670,8 @@ async function renderTeacherPanel() {
     const pointsMap = {};
     data.forEach(row => { pointsMap[row.student_id] = (pointsMap[row.student_id] || 0) + row.points; });
 
-    // Fetch student names to map them
-    const studentsRes = await fetch(`${SUPABASE_URL}/rest/v1/student_registrations?select=id, full_name, grade`, { headers });
-    const studentsData = await studentsRes.json();
     const studentsMap = {};
-    studentsData.forEach(s => { studentsMap[s.id] = s; });
+    (studentsData || []).forEach(s => { studentsMap[s.id] = s; });
 
     pointsBody.innerHTML = Object.keys(pointsMap).map(id => {
       const student = studentsMap[id] || { full_name: 'Unknown', grade: '-' };
@@ -641,6 +685,7 @@ async function renderTeacherPanel() {
       `;
     }).join('');
   } catch (e) {
+    console.error(e);
     pointsBody.innerHTML = '<tr><td colspan="4">Error loading data.</td></tr>';
   }
 }
